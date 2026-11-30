@@ -6,7 +6,7 @@ import os
 from . import CryptoCoreError
 
 ALGORITHMS = ("aes",)
-MODES = ("ecb", "cbc", "cfb", "ofb", "ctr")
+MODES = ("ecb", "cbc", "cfb", "ofb", "ctr", "gcm")
 KEY_SIZES = {"aes": 16}
 IV_SIZES = {"aes": 16}
 DIGEST_ALGORITHMS = ("sha256", "sha3-256")
@@ -30,7 +30,9 @@ def _build_parser():
     parser.add_argument("--encrypt", action="store_true", help="encrypt")
     parser.add_argument("--decrypt", action="store_true", help="decrypt")
     parser.add_argument("--key", help="hex key (32 hex chars for aes)")
-    parser.add_argument("--iv", help="hex IV (32 hex chars)")
+    parser.add_argument("--iv", help="hex IV (32 hex chars; in gcm any length)")
+    parser.add_argument("--nonce", help="hex nonce for gcm (24 hex chars recommended)")
+    parser.add_argument("--aad", help="additional authenticated data, hex (gcm only)")
     parser.add_argument("--input", help="input file path")
     parser.add_argument("--output", help="output file path")
 
@@ -76,6 +78,14 @@ def _parse_hex_variable(value, name):
     return raw
 
 
+def _parse_aad(value):
+    """AAD в hex; пустая строка означает пустой AAD (по умолчанию)."""
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        raise CryptoCoreError("--aad must be a valid hex string")
+
+
 def _validate_dgst(args):
     """Правила dgst: хеш, HMAC (--hmac --key) или CMAC (--cmac --key)."""
     if args.key:
@@ -86,6 +96,10 @@ def _validate_dgst(args):
         raise CryptoCoreError("--mode is not allowed with dgst")
     if args.encrypt or args.decrypt:
         raise CryptoCoreError("--encrypt/--decrypt is not allowed with dgst")
+    if args.nonce:
+        raise CryptoCoreError("--nonce is not allowed with dgst")
+    if args.aad is not None:
+        raise CryptoCoreError("--aad is not allowed with dgst")
 
     if args.hmac and args.cmac:
         raise CryptoCoreError("--hmac and --cmac are mutually exclusive")
@@ -114,7 +128,7 @@ def _validate_dgst(args):
 
 
 def _validate_crypto(args):
-    """Правила шифрования/расшифровки (спринты 1-3)."""
+    """Правила шифрования/расшифровки (спринты 1-3, gcm — спринт 6)."""
     if args.mode is None:
         args.mode = "ecb"
     if args.encrypt and args.decrypt:
@@ -130,12 +144,29 @@ def _validate_crypto(args):
     if args.key:
         _parse_hex(args.key, "--key", KEY_SIZES[args.algorithm])
 
-    if args.iv:
-        if args.encrypt:
-            raise CryptoCoreError("--iv is not allowed with --encrypt")
-        if args.mode == "ecb":
-            raise CryptoCoreError("--iv is not allowed in ecb mode")
-        _parse_hex(args.iv, "--iv", IV_SIZES[args.algorithm])
+    if args.nonce and args.iv:
+        raise CryptoCoreError("--nonce and --iv are mutually exclusive")
+    if args.nonce:
+        if args.mode != "gcm":
+            raise CryptoCoreError("--nonce is only allowed in gcm mode")
+        args.nonce = _parse_hex_variable(args.nonce, "--nonce")
+    elif args.iv:
+        if args.mode == "gcm":
+            # в gcm --iv задаёт nonce: длина произвольная, разрешён и на шифровании
+            args.iv = _parse_hex_variable(args.iv, "--iv")
+        else:
+            if args.encrypt:
+                raise CryptoCoreError("--iv is not allowed with --encrypt")
+            if args.mode == "ecb":
+                raise CryptoCoreError("--iv is not allowed in ecb mode")
+            _parse_hex(args.iv, "--iv", IV_SIZES[args.algorithm])
+
+    if args.aad is not None:
+        if args.mode != "gcm":
+            raise CryptoCoreError("--aad is only allowed in gcm mode")
+        args.aad = _parse_aad(args.aad)
+    else:
+        args.aad = b""
 
     if not args.output:
         args.output = args.input + (".enc" if args.encrypt else ".dec")

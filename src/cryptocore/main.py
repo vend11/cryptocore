@@ -1,15 +1,17 @@
-"""Точка входа: связывает CLI, режимы шифрования, CSPRNG, хеши и MAC."""
+"""Точка входа: связывает CLI, режимы шифрования, CSPRNG, хеши, MAC и AEAD."""
 
 import sys
 from hmac import compare_digest
 
 from . import CryptoCoreError
+from .aead import AuthenticationError
 from .cli_parser import parse_args
 from .csprng import generate_random_bytes
 from .file_io import read_file, write_file
 from .hash import compute_file
 from .mac import compute_file_mac
 from .modes import cbc, cfb, ctr, ecb, ofb
+from .modes.gcm import GCM
 
 _MODES = {"ecb": ecb, "cbc": cbc, "cfb": cfb, "ofb": ofb, "ctr": ctr}
 
@@ -31,6 +33,8 @@ def _warn_weak_key(key):
 
 def _process(args, data):
     """Шифрует/расшифровывает данные выбранным режимом."""
+    if args.mode == "gcm":
+        return _process_gcm(args, data)
     if args.encrypt:
         if args.key:
             key = _key_bytes(args.key)
@@ -54,6 +58,22 @@ def _process(args, data):
             raise CryptoCoreError("input file is too short to contain an IV")
         iv, data = data[:16], data[16:]
     return _MODES[args.mode].decrypt(key, iv, data)
+
+
+def _process_gcm(args, data):
+    """GCM: nonce из --nonce/--iv или случайный 12 байт; AAD hex -> байты."""
+    nonce = args.nonce or args.iv or None
+    if args.encrypt:
+        if args.key:
+            key = _key_bytes(args.key)
+        else:
+            key = generate_random_bytes(16)
+            print(f"[INFO] Generated random key: {key.hex()}")
+        _warn_weak_key(key)
+        return GCM(key, nonce).encrypt(data, args.aad)
+    key = _key_bytes(args.key)
+    # тег проверяется до расшифрования; при ошибке output-файл не создаётся
+    return GCM(key, nonce).decrypt(data, args.aad)
 
 
 def _read_expected_mac(path):
@@ -119,7 +139,13 @@ def main(argv=None):
         data = read_file(args.input)
         result = _process(args, data)
         write_file(args.output, result)
+        if args.mode == "gcm" and args.decrypt:
+            print("[SUCCESS] Decryption completed successfully")
         return 0
+    except AuthenticationError as e:
+        # аутентификация не пройдена: данных в выводе быть не должно
+        print(f"[ERROR] Authentication failed: {e}")
+        return 1
     except (CryptoCoreError, ValueError) as e:
         print(f"cryptocore: error: {e}", file=sys.stderr)
         return 1
