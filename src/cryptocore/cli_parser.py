@@ -35,12 +35,20 @@ def _build_parser():
     parser.add_argument("--output", help="output file path")
 
     sub = parser.add_subparsers(dest="command")
-    dgst = sub.add_parser("dgst", help="compute message digest of a file")
-    dgst.add_argument("--algorithm", required=True, type=str.lower,
-                      choices=DIGEST_ALGORITHMS, help="hash algorithm")
+    dgst = sub.add_parser("dgst", help="compute message digest or MAC of a file")
+    dgst.add_argument("--algorithm", type=str.lower, choices=DIGEST_ALGORITHMS,
+                      help="hash algorithm (required for plain digest)")
     dgst.add_argument("--input", required=True,
                       help="file to hash ('-' for stdin)")
     dgst.add_argument("--output", help="write 'HASH  PATH' line to file")
+    dgst.add_argument("--hmac", action="store_true",
+                      help="compute HMAC-SHA-256 instead of plain hash")
+    dgst.add_argument("--cmac", action="store_true",
+                      help="compute AES-CMAC instead of HMAC")
+    dgst.add_argument("--key", dest="dgst_key", metavar="KEY",
+                      help="hex key for --hmac/--cmac (any length for hmac)")
+    dgst.add_argument("--verify", metavar="FILE",
+                      help="verify MAC against the value stored in FILE")
     return parser
 
 
@@ -57,8 +65,19 @@ def _parse_hex(value, name, size):
     return raw
 
 
+def _parse_hex_variable(value, name):
+    """Проверяет hex-строку произвольной чётной длины, возвращает байты."""
+    try:
+        raw = bytes.fromhex(value)
+    except ValueError:
+        raise CryptoCoreError(f"{name} must be a valid hex string")
+    if not raw:
+        raise CryptoCoreError(f"{name} must not be empty")
+    return raw
+
+
 def _validate_dgst(args):
-    """Правила подкоманды dgst: без крипто-аргументов (CLI-3)."""
+    """Правила dgst: хеш, HMAC (--hmac --key) или CMAC (--cmac --key)."""
     if args.key:
         raise CryptoCoreError("--key is not allowed with dgst")
     if args.iv:
@@ -67,6 +86,28 @@ def _validate_dgst(args):
         raise CryptoCoreError("--mode is not allowed with dgst")
     if args.encrypt or args.decrypt:
         raise CryptoCoreError("--encrypt/--decrypt is not allowed with dgst")
+
+    if args.hmac and args.cmac:
+        raise CryptoCoreError("--hmac and --cmac are mutually exclusive")
+
+    if args.cmac:
+        if args.dgst_key is None:
+            raise CryptoCoreError("--key is required with --cmac")
+        _parse_hex(args.dgst_key, "--key", 16)
+    elif args.hmac:
+        if args.dgst_key is None:
+            raise CryptoCoreError("--key is required with --hmac")
+        _parse_hex_variable(args.dgst_key, "--key")
+        if args.algorithm is not None and args.algorithm != "sha256":
+            raise CryptoCoreError("--hmac requires --algorithm sha256")
+    else:
+        if args.dgst_key is not None:
+            raise CryptoCoreError("--key is allowed only with --hmac or --cmac")
+        if args.verify is not None:
+            raise CryptoCoreError("--verify is allowed only with --hmac or --cmac")
+        if args.algorithm is None:
+            raise CryptoCoreError("--algorithm is required with dgst")
+
     if args.output and args.input != "-" and _same_file(args.input, args.output):
         raise CryptoCoreError(
             f"output file '{args.output}' would overwrite the input file")
