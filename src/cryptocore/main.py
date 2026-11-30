@@ -1,12 +1,14 @@
-"""Точка входа: связывает CLI, режимы шифрования, CSPRNG и хеши."""
+"""Точка входа: связывает CLI, режимы шифрования, CSPRNG, хеши и MAC."""
 
 import sys
+from hmac import compare_digest
 
 from . import CryptoCoreError
 from .cli_parser import parse_args
 from .csprng import generate_random_bytes
 from .file_io import read_file, write_file
 from .hash import compute_file
+from .mac import compute_file_mac
 from .modes import cbc, cfb, ctr, ecb, ofb
 
 _MODES = {"ecb": ecb, "cbc": cbc, "cfb": cfb, "ofb": ofb, "ctr": ctr}
@@ -54,10 +56,46 @@ def _process(args, data):
     return _MODES[args.mode].decrypt(key, iv, data)
 
 
+def _read_expected_mac(path):
+    """Читает ожидаемый MAC: первый токен первой непустой строки (IO-2)."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if parts:
+                    token = parts[0].lower()
+                    if not all(c in "0123456789abcdef" for c in token):
+                        raise CryptoCoreError(f"invalid MAC value in '{path}'")
+                    return token
+    except OSError as e:
+        raise CryptoCoreError(f"cannot read verify file: {e}")
+    raise CryptoCoreError(f"no MAC value found in '{path}'")
+
+
+def _verify_mac(args, mac_hex):
+    """Проверка MAC из файла: [OK] и код 0 либо [ERROR] и код 1 (CLI-4)."""
+    expected = _read_expected_mac(args.verify)
+    label = "CMAC" if args.cmac else "HMAC"
+    if compare_digest(mac_hex, expected):
+        print(f"[OK] {label} verification successful")
+        return 0
+    print(f"[ERROR] {label} verification failed")
+    return 1
+
+
 def _run_dgst(args):
-    """Подкоманда dgst: хеш файла в stdout или в файл (--output)."""
-    hex_digest = compute_file(args.input, args.algorithm)
-    line = f"{hex_digest}  {args.input}"
+    """Подкоманда dgst: хеш/HMAC/CMAC файла; stdout, --output или --verify."""
+    if args.dgst_key:
+        kind = "cmac" if args.cmac else "hmac"
+        mac_hex = compute_file_mac(args.input, bytes.fromhex(args.dgst_key),
+                                   algorithm=kind)
+    else:
+        mac_hex = compute_file(args.input, args.algorithm)
+
+    if args.verify:
+        return _verify_mac(args, mac_hex)
+
+    line = f"{mac_hex}  {args.input}"
     if args.output:
         try:
             with open(args.output, "w", encoding="utf-8", newline="\n") as f:
@@ -66,6 +104,7 @@ def _run_dgst(args):
             raise CryptoCoreError(f"cannot write output file: {e}")
     else:
         print(line)
+    return 0
 
 
 def main(argv=None):
@@ -76,8 +115,7 @@ def main(argv=None):
     try:
         args = parse_args(argv)
         if args.command == "dgst":
-            _run_dgst(args)
-            return 0
+            return _run_dgst(args)
         data = read_file(args.input)
         result = _process(args, data)
         write_file(args.output, result)
