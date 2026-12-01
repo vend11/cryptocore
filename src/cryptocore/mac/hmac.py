@@ -20,6 +20,9 @@ class HMAC:
         self.key = self._process_key(key)
         self._inner = SHA256()
         self._inner.update(self._pad(_IPAD))
+        # opad-блок поглощается один раз: digest() только копирует состояние
+        self._outer = SHA256()
+        self._outer.update(self._pad(_OPAD))
 
     def _process_key(self, key):
         """Ключ длиннее блока сначала хешируется, короче — дополняется нулями."""
@@ -40,10 +43,17 @@ class HMAC:
 
     def digest(self):
         """HMAC байтами: H((K xor opad) || H((K xor ipad) || m))."""
-        outer = SHA256()
-        outer.update(self._pad(_OPAD))
+        outer = self._outer.copy()
         outer.update(self._inner.digest())
         return outer.digest()
+
+    def copy(self):
+        """Копия состояния без пересчёта ipad/opad (нужно для PBKDF2)."""
+        clone = object.__new__(HMAC)
+        clone.key = self.key
+        clone._inner = self._inner.copy()
+        clone._outer = self._outer.copy()
+        return clone
 
     def hexdigest(self):
         """HMAC строкой в нижнем регистре hex."""
