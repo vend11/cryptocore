@@ -2,9 +2,10 @@ from setuptools import find_packages, setup
 
 setup(
     name="cryptocore",
-    version="0.6.0",
+    version="0.7.0",
     description=("CryptoCore: AES-128 file cipher, digests, MAC, "
-                 "authenticated encryption GCM and Encrypt-then-MAC"),
+                 "authenticated encryption GCM, Encrypt-then-MAC "
+                 "and key derivation (PBKDF2, key hierarchy)"),
     packages=find_packages(where="src"),
     package_dir={"": "src"},
     python_requires=">=3.8",
