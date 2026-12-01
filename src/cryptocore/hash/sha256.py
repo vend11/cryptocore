@@ -1,5 +1,7 @@
 """Чистая реализация SHA-256 по NIST FIPS 180-4."""
 
+import struct
+
 _MASK = 0xFFFFFFFF
 _BLOCK = 64
 
@@ -24,11 +26,6 @@ _K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
       0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
       0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
       0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
-
-
-def _rotr(x, n):
-    """Циклический сдвиг 32-битного слова вправо."""
-    return ((x >> n) | (x << (32 - n))) & _MASK
 
 
 class SHA256:
@@ -71,7 +68,15 @@ class SHA256:
         tail += (self._length * 8).to_bytes(8, "big")
         for i in range(0, len(tail), _BLOCK):
             self._compress(h, tail[i:i + _BLOCK])
-        return b"".join(word.to_bytes(4, "big") for word in h)
+        return struct.pack(">8I", *h)
+
+    def copy(self):
+        """Копия текущего состояния (как у hashlib-хешей)."""
+        clone = SHA256()
+        clone.h = self.h[:]
+        clone._buf = bytearray(self._buf)
+        clone._length = self._length
+        return clone
 
     def hexdigest(self):
         """Дайджест строкой в нижнем регистре hex."""
@@ -86,18 +91,26 @@ class SHA256:
     @staticmethod
     def _compress(h, block):
         """64 раунда сжатия одного блока (FIPS 180-4, п. 6.2.2)."""
-        w = [int.from_bytes(block[i * 4:i * 4 + 4], "big") for i in range(16)]
+        w = list(struct.unpack(">16I", block))
+        k = _K
+        # расписание сообщений; сдвиги и маска инлайнены ради скорости
         for t in range(16, 64):
-            s0 = _rotr(w[t - 15], 7) ^ _rotr(w[t - 15], 18) ^ (w[t - 15] >> 3)
-            s1 = _rotr(w[t - 2], 17) ^ _rotr(w[t - 2], 19) ^ (w[t - 2] >> 10)
-            w.append((w[t - 16] + s0 + w[t - 7] + s1) & _MASK)
+            x, y = w[t - 15], w[t - 2]
+            w.append((w[t - 16]
+                      + ((((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14))
+                          ^ (x >> 3)) & _MASK)
+                      + w[t - 7]
+                      + ((((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13))
+                          ^ (y >> 10)) & _MASK)) & _MASK)
 
         a, b, c, d, e, f, g, hh = h
         for t in range(64):
-            big_s1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25)
+            big_s1 = ((((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21))
+                       ^ ((e >> 25) | (e << 7))) & _MASK)
             ch = (e & f) ^ (~e & g)
-            t1 = (hh + big_s1 + ch + _K[t] + w[t]) & _MASK
-            big_s0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22)
+            t1 = (hh + big_s1 + ch + k[t] + w[t]) & _MASK
+            big_s0 = ((((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19))
+                       ^ ((a >> 22) | (a << 10))) & _MASK)
             maj = (a & b) ^ (a & c) ^ (b & c)
             t2 = (big_s0 + maj) & _MASK
             hh, g = g, f
