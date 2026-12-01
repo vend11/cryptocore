@@ -1,5 +1,6 @@
-"""Точка входа: связывает CLI, режимы шифрования, CSPRNG, хеши, MAC и AEAD."""
+"""Точка входа: связывает CLI, режимы шифрования, CSPRNG, хеши, MAC, AEAD и KDF."""
 
+import os
 import sys
 from hmac import compare_digest
 
@@ -9,6 +10,7 @@ from .cli_parser import parse_args
 from .csprng import generate_random_bytes
 from .file_io import read_file, write_file
 from .hash import compute_file
+from .kdf import pbkdf2_hmac_sha256, salt_to_bytes
 from .mac import compute_file_mac
 from .modes import cbc, cfb, ctr, ecb, ofb
 from .modes.gcm import GCM
@@ -127,6 +129,42 @@ def _run_dgst(args):
     return 0
 
 
+def _read_password(args):
+    """Пароль из --password, --password-file или CRYPTOCORE_PASSWORD (IO-1)."""
+    if args.password is not None:
+        return args.password.encode("utf-8")
+    if args.password_file is not None:
+        try:
+            with open(args.password_file, "r", encoding="utf-8") as f:
+                line = f.readline()
+        except OSError as e:
+            raise CryptoCoreError(f"cannot read password file: {e}")
+        if not line:
+            raise CryptoCoreError(f"password file '{args.password_file}' is empty")
+        return line.rstrip("\r\n").encode("utf-8")
+    env_password = os.environ.get("CRYPTOCORE_PASSWORD")
+    if env_password:
+        return env_password.encode("utf-8")
+    raise CryptoCoreError(
+        "--password is required (or --password-file, or CRYPTOCORE_PASSWORD)")
+
+
+def _run_derive(args):
+    """derive: PBKDF2-HMAC-SHA256; stdout 'KEY_HEX SALT_HEX' (CLI-3)."""
+    password = _read_password(args)
+    salt = (salt_to_bytes(args.salt) if args.salt is not None
+            else generate_random_bytes(16))
+    try:
+        key = pbkdf2_hmac_sha256(password, salt, args.iterations, args.length)
+    finally:
+        del password  # IO-4: ссылка на пароль уходит из памяти как можно раньше
+    if args.output:
+        # сырые байты ключа; соль в файл не пишется (IO-3)
+        write_file(args.output, key)
+    print(f"{key.hex()} {salt.hex()}")
+    return 0
+
+
 def main(argv=None):
     """Точка входа CLI; ошибки выводятся в stderr с кодом возврата 1."""
     # на Windows print пишет \r\n в pipe, а тесты сравнивают вывод с \n
@@ -136,6 +174,8 @@ def main(argv=None):
         args = parse_args(argv)
         if args.command == "dgst":
             return _run_dgst(args)
+        if args.command == "derive":
+            return _run_derive(args)
         data = read_file(args.input)
         result = _process(args, data)
         write_file(args.output, result)

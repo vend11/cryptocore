@@ -10,6 +10,7 @@ MODES = ("ecb", "cbc", "cfb", "ofb", "ctr", "gcm")
 KEY_SIZES = {"aes": 16}
 IV_SIZES = {"aes": 16}
 DIGEST_ALGORITHMS = ("sha256", "sha3-256")
+KDF_ALGORITHMS = ("pbkdf2",)
 
 
 def _same_file(path_a, path_b):
@@ -51,6 +52,23 @@ def _build_parser():
                       help="hex key for --hmac/--cmac (any length for hmac)")
     dgst.add_argument("--verify", metavar="FILE",
                       help="verify MAC against the value stored in FILE")
+
+    derive = sub.add_parser("derive",
+                            help="derive a key from a password (PBKDF2-HMAC-SHA256)")
+    derive.add_argument("--algorithm", type=str.lower, default="pbkdf2",
+                        choices=KDF_ALGORITHMS, help="KDF algorithm (pbkdf2)")
+    derive.add_argument("--password", help="password string (quoted by the shell)")
+    derive.add_argument("--password-file", dest="password_file", metavar="FILE",
+                        help="read the password from the first line of FILE")
+    derive.add_argument("--salt", metavar="SALT",
+                        help="salt: hex string or plain text "
+                             "(default: random 16 bytes)")
+    derive.add_argument("--iterations", type=int, default=100000, metavar="COUNT",
+                        help="iteration count (default: 100000)")
+    derive.add_argument("--length", type=int, default=32, metavar="LENGTH",
+                        help="derived key length in bytes (default: 32)")
+    derive.add_argument("--output", metavar="FILE",
+                        help="write the derived key to FILE as raw bytes")
     return parser
 
 
@@ -175,6 +193,35 @@ def _validate_crypto(args):
             f"output file '{args.output}' would overwrite the input file")
 
 
+def _validate_derive(args):
+    """Правила derive: пароль (arg/file/env), salt, iterations, length."""
+    if args.mode:
+        raise CryptoCoreError("--mode is not allowed with derive")
+    if args.encrypt or args.decrypt:
+        raise CryptoCoreError("--encrypt/--decrypt is not allowed with derive")
+    if args.input:
+        raise CryptoCoreError("--input is not allowed with derive")
+    if args.key:
+        raise CryptoCoreError("--key is not allowed with derive")
+    if args.iv:
+        raise CryptoCoreError("--iv is not allowed with derive")
+    if args.nonce:
+        raise CryptoCoreError("--nonce is not allowed with derive")
+    if args.aad is not None:
+        raise CryptoCoreError("--aad is not allowed with derive")
+
+    if args.password is not None and args.password_file is not None:
+        raise CryptoCoreError("--password and --password-file are mutually exclusive")
+    if (args.password is None and args.password_file is None
+            and not os.environ.get("CRYPTOCORE_PASSWORD")):
+        raise CryptoCoreError(
+            "--password is required (or --password-file, or CRYPTOCORE_PASSWORD)")
+    if args.iterations < 1:
+        raise CryptoCoreError("--iterations must be a positive integer")
+    if args.length < 1:
+        raise CryptoCoreError("--length must be a positive integer")
+
+
 def parse_args(argv=None):
     """Разбирает и валидирует аргументы, возвращает namespace."""
     parser = _build_parser()
@@ -182,6 +229,10 @@ def parse_args(argv=None):
 
     if args.command == "dgst":
         _validate_dgst(args)
+        return args
+
+    if args.command == "derive":
+        _validate_derive(args)
         return args
 
     if not args.encrypt and not args.decrypt:
