@@ -39,12 +39,14 @@
 ### Обязательные
 
 -   Python 3.8 или новее
--   `pycryptodome`
--   `pytest` --- для запуска тестов
+-   `pycryptodome==3.23.0` (версия закреплена в `requirements.txt`)
 -   Git
 
-### Дополнительные
+### Для разработки и тестов
 
+-   `pytest==9.0.2`, `pytest-cov==7.0.0` (закреплены в
+    `requirements-dev.txt`; pytest 9 требует Python 3.10+, для старых
+    версий Python — `pytest<9`)
 -   OpenSSL --- необходим для запуска тестов совместимости с OpenSSL.
 -   NIST Statistical Test Suite (NIST STS) --- необязательный инструмент для статистической проверки выходных данных ГСЧ.
 
@@ -52,6 +54,8 @@
 
 ``` bash
 pip install -r requirements.txt
+# для запуска тестов:
+pip install -r requirements-dev.txt
 ```
 
 ## Сборка и установка
@@ -597,11 +601,26 @@ cryptocore --algorithm aes --mode cbc --decrypt \
 pip install -e .
 ```
 
-Запустить полный набор тестов:
+Весь набор одной командой (TEST-8):
 
 ``` bash
-pytest -v
+python tests/run_tests.py
 ```
+
+или эквивалентно:
+
+``` bash
+pytest
+```
+
+Тесты организованы по каталогам:
+
+| Каталог | Содержимое |
+|---|---|
+| `tests/unit/` | юнит-тесты каждой функции и класса (padding, режимы, GCM, хеши, HMAC, CMAC, EtM, CSPRNG, KDF, file_io, cli_parser) |
+| `tests/integration/` | end-to-end тесты CLI: шифрование всех режимов, dgst, GCM, derive и интероп с OpenSSL/системными утилитами |
+| `tests/vectors/` | официальные known-answer векторы: NIST SP 800-38A (ECB/CBC/CFB/OFB/CTR), SP 800-38D (GCM TC1–TC6), SP 800-38B (CMAC), FIPS 180-4 (SHA-256), FIPS 202 (SHA3-256), RFC 4231 (HMAC), RFC 6070 (PBKDF2) |
+| `tests/performance/` | производительность и большие файлы — по умолчанию пропускаются |
 
 Тесты проверяют:
 
@@ -621,10 +640,24 @@ pytest -v
 -   тестовые векторы SHA-256 и SHA3-256, сравнение с `hashlib`, CLI хеширования и лавинный эффект;
 -   тестовые векторы HMAC из RFC 4231 и AES-CMAC из NIST SP 800-38B, проверка `--verify` и тамперинг файла и ключа;
 -   векторы GCM из NIST SP 800-38D (TC1–TC6, включая nonce 8 и 60 байт), round-trip, тамперинг AAD/шифртекста/тега, уникальность nonce, сверка с PyCryptodome, большой AAD (1 МБ) и Encrypt-then-MAC;
--   векторы PBKDF2-HMAC-SHA-256 семейства RFC 6070, длины ключей 1–100 байт, детерминизм, совместимость с `hashlib` и `openssl kdf`, иерархия ключей, уникальность 1000 автосолей и CLI `derive` (Sprint 7).
+-   векторы PBKDF2-HMAC-SHA-256 семейства RFC 6070, длины ключей 1–100 байт, детерминизм, совместимость с `hashlib` и `openssl kdf`, иерархия ключей, уникальность 1000 автосолей и CLI `derive` (Sprint 7);
+-   негативные сценарии: неверные длины ключей и IV, повреждённый шифртекст/тег/AAD, отсутствующие файлы, права доступа (POSIX).
 
 Тесты совместимости с OpenSSL автоматически пропускаются, если OpenSSL
-недоступен в системе.
+недоступен в системе. Тесты не требуют установки пакета: `tests/conftest.py`
+добавляет `src/` в путь поиска модулей.
+
+Производительность и большие файлы (TEST-5/TEST-7) включаются флагом:
+
+``` bash
+python tests/run_tests.py --perf
+```
+
+Покрытие кода:
+
+``` bash
+pytest --cov=cryptocore --cov-report=term-missing
+```
 
 ## Статистическая проверка CSPRNG с помощью NIST STS
 
@@ -660,11 +693,17 @@ NIST Statistical Test Suite (STS) можно использовать для д�
 
 ``` text
 cryptocore/
+├── docs/                     # документация (Sprint 8)
+│   ├── API.md                # API: все публичные функции и классы
+│   ├── USERGUIDE.md          # руководство пользователя
+│   ├── DEVELOPMENT.md        # руководство разработчика
+│   └── examples/             # runnable-примеры использования
 ├── src/
 │   └── cryptocore/
 │       ├── __init__.py
 │       ├── main.py
 │       ├── cli_parser.py
+│       ├── csprng.py
 │       ├── file_io.py
 │       ├── padding.py
 │       ├── hash/
@@ -691,19 +730,45 @@ cryptocore/
 │           ├── ctr.py
 │           └── gcm.py
 ├── tests/
-│   ├── test_cryptocore.py
-│   ├── test_csprng.py
-│   ├── test_hash.py
-│   ├── test_mac.py
-│   ├── test_gcm.py
-│   ├── test_etm.py
-│   ├── test_pbkdf2_vectors.py
-│   └── test_kdf.py
-├── scripts/
+│   ├── unit/                 # юнит-тесты по модулям
+│   │   ├── test_padding.py
+│   │   ├── test_modes.py
+│   │   ├── test_gcm.py
+│   │   ├── test_hash.py
+│   │   ├── test_hmac.py
+│   │   ├── test_cmac.py
+│   │   ├── test_etm.py
+│   │   ├── test_csprng.py
+│   │   ├── test_kdf.py
+│   │   ├── test_file_io.py
+│   │   └── test_cli_parser.py
+│   ├── integration/          # end-to-end тесты CLI и интероп
+│   │   ├── test_cli_encryption.py
+│   │   ├── test_cli_dgst_mac.py
+│   │   ├── test_cli_gcm.py
+│   │   ├── test_cli_derive.py
+│   │   └── test_interop_openssl.py
+│   ├── vectors/              # официальные тестовые векторы
+│   │   ├── test_nist_sp800_38a.py
+│   │   ├── test_nist_sp800_38d_gcm.py
+│   │   ├── test_nist_sp800_38b_cmac.py
+│   │   ├── test_fips180_4_sha256.py
+│   │   ├── test_fips202_sha3_256.py
+│   │   ├── test_rfc4231_hmac.py
+│   │   └── test_rfc6070_pbkdf2.py
+│   ├── performance/          # производительность и большие файлы
+│   │   └── test_performance.py
+│   ├── run_tests.py          # раннер: весь набор одной командой
+│   └── conftest.py           # путь к src/ и fixture запуска CLI
+├── scripts/                  # бенчмарки и утилиты верификации
 │   └── bench_pbkdf2.py
 ├── setup.py
-├── pyproject.toml
+├── pytest.ini
 ├── requirements.txt
+├── requirements-dev.txt
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── SECURITY.md
 ├── .gitignore
 └── README.md
 ```
@@ -1305,7 +1370,7 @@ RFC 6070 определён для PBKDF2-HMAC-SHA1, и именно значе�
 Запустить тесты KDF:
 
 ```bash
-python -m pytest tests/test_pbkdf2_vectors.py tests/test_kdf.py -v
+python -m pytest tests/vectors/test_rfc6070_pbkdf2.py tests/unit/test_kdf.py tests/integration/test_cli_derive.py -v
 ```
 
 Тесты проверяют:
@@ -1319,6 +1384,65 @@ python -m pytest tests/test_pbkdf2_vectors.py tests/test_kdf.py -v
 -   CLI: формат `KEY_HEX SALT_HEX`, hex- и текстовая соль, `--output` (сырые байты, соль не в файле), `--password-file`, `CRYPTOCORE_PASSWORD`, значения по умолчанию, запрет недопустимых значений и коды возврата.
 
 Интероп-тесты с OpenSSL автоматически пропускаются, если утилита недоступна.
+
+## Документация и тестовая инфраструктура — Sprint 8
+
+Sprint 8 доводит проект до финального состояния: полная документация,
+реорганизованный тестовый набор и сопроводительные файлы зрелого
+репозитория.
+
+### Каталог docs/
+
+-   **[API.md](docs/API.md)** — документация API: каждый публичный модуль,
+    класс и функция с сигнатурой, параметрами, возвращаемыми значениями,
+    исключениями, примерами и замечаниями по безопасности; граф
+    зависимостей модулей; информация о версии и совместимости.
+-   **[USERGUIDE.md](docs/USERGUIDE.md)** — руководство пользователя:
+    установка на Windows/Linux/macOS, примеры всех сценариев (шифрование
+    во всех режимах, GCM с AAD, хеширование, HMAC/CMAC с `--verify`,
+    вывод ключей), таблица решения проблем, рекомендации по безопасности,
+    шпаргалка команд и сравнение с OpenSSL/GPG.
+-   **[DEVELOPMENT.md](docs/DEVELOPMENT.md)** — руководство разработчика:
+    архитектура и уровни зависимостей, настройка окружения, запуск тестов
+    и бенчмарков, стандарты кода, инструкция «как добавить новый алгоритм»,
+    версионирование и стиль коммитов.
+-   **[docs/examples/](docs/examples/)** — runnable-примеры: шифрование
+    GCM/CBC, хеши и MAC, вывод ключей.
+
+### Сопроводительные файлы
+
+-   **CHANGELOG.md** — история изменений по версиям 0.1.0–0.8.0
+    (формат Keep a Changelog);
+-   **CONTRIBUTING.md** — процесс внесения изменений, стиль коммитов,
+    требования к тестам и документации;
+-   **SECURITY.md** — политика приватного раскрытия уязвимостей,
+    чек-лист безопасности реализации и известные ограничения;
+-   **requirements.txt / requirements-dev.txt** — зависимости закреплены
+    (`pycryptodome==3.23.0`, `pytest==9.0.2`, `pytest-cov==7.0.0`).
+
+### Тесты: новая структура
+
+Набор реорганизован в dedicated-каталоги и запускается одной командой
+`python tests/run_tests.py` (или просто `pytest` — наборы заданы в
+`pytest.ini`):
+
+-   `tests/unit/` — юнит-тесты каждого модуля, включая новые: `file_io`
+    (с правами доступа POSIX), `cli_parser` (правила валидации),
+    `copy()` у SHA-256/HMAC, `compute_file`/`compute_file_mac` (файл,
+    stdin, чанки), негативные тесты длины IV;
+-   `tests/integration/` — end-to-end CLI: шифрование, dgst/HMAC/CMAC,
+    GCM, derive, интероп с OpenSSL/sha256sum/sha3sum/`openssl kdf`;
+-   `tests/vectors/` — официальные known-answer векторы всех алгоритмов
+    в одном месте: SP 800-38A (впервые и для ECB), SP 800-38D,
+    SP 800-38B, FIPS 180-4, FIPS 202, RFC 4231 (все 7 кейсов),
+    RFC 6070;
+-   `tests/performance/` — пропускная способность AES-CTR, скорость
+    SHA-256/HMAC против hashlib, масштабирование PBKDF2 по итерациям,
+    файлы >1 ГБ (включаются `--perf`).
+
+Тесты не требуют установки пакета (`tests/conftest.py` подключает `src/`)
+и остаются зелёными без OpenSSL/системных утилит — соответствующие тесты
+пропускаются.
 
 ## История спринтов
 
@@ -1383,3 +1507,25 @@ python -m pytest tests/test_pbkdf2_vectors.py tests/test_kdf.py -v
 - оптимизация RFC 2104: ipad/opad поглощаются один раз, итерация стоит две компрессии SHA-256 (~300 мкс на итерацию, 1M итераций ≈ 5 минут);
 - ускорена собственная SHA-256 (инлайн-сдвиги, `struct`): все 335 тестов Sprint 1–6 проходят без изменений;
 - тесты: векторы RFC 6070 (HMAC-SHA256), длины 1–100, детерминизм, `hashlib` и `openssl kdf`, разделение контекстов, 1000 автосолей, CLI-сценарии `derive`.
+
+### Sprint 8
+
+- каталог `docs/`: API.md (все публичные функции и классы), USERGUIDE.md
+  (установка, все сценарии, troubleshooting, безопасность, шпаргалка,
+  сравнение с OpenSSL/GPG), DEVELOPMENT.md (архитектура, стандарты,
+  добавление алгоритмов), docs/examples/ (runnable-примеры);
+- CHANGELOG.md, CONTRIBUTING.md, SECURITY.md; зависимости закреплены
+  в requirements.txt / requirements-dev.txt; версия 0.8.0 и
+  `cryptocore.__version__`;
+- тесты реорганизованы: `tests/unit/`, `tests/integration/`,
+  `tests/vectors/`, `tests/performance/` + раннер `tests/run_tests.py`
+  (одна команда) и `pytest.ini`;
+- новые официальные векторы: NIST SP 800-38A ECB (дополнение к
+  CBC/CFB/OFB/CTR), RFC 4231 test cases 5–7;
+- новые юнит-тесты: file_io (права доступа), cli_parser, `copy()`,
+  `compute_file`/`compute_file_mac`, негативные IV-сценарии, гигиена
+  памяти `derive` (пароль не в выводе);
+- тесты производительности (AES-CTR, SHA-256/HMAC, PBKDF2 по итерациям)
+  и больших файлов (>1 ГБ) — включаются флагом `--perf`;
+- валидация `generate_random_bytes` усилена: bool и нецелые размеры
+  отвергаются.
