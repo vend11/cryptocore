@@ -11,7 +11,8 @@ from cryptocore import CryptoCoreError
 
 def generate_random_bytes(num_bytes: int) -> bytes:
     """Возвращает num_bytes криптостойких случайных байтов."""
-    if not isinstance(num_bytes, int) or num_bytes <= 0:
+    if (not isinstance(num_bytes, int) or isinstance(num_bytes, bool)
+            or num_bytes <= 0):
         raise ValueError("num_bytes must be a positive integer")
     try:
         return os.urandom(num_bytes)
