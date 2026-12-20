@@ -240,7 +240,8 @@ CRYPTOCORE_PASSWORD="p" cryptocore derive --iterations 100000
 соль через `--salt`. Ключ можно сразу использовать для шифрования:
 
 ``` bash
-KEY=$(cryptocore derive --password "p" --salt 73616c74 --iterations 100000 | cut -d' ' -f1)
+# AES-128 требует ключ 16 байт (32 hex-символа), поэтому --length 16
+KEY=$(cryptocore derive --password "p" --salt 73616c74 --iterations 100000 --length 16 | cut -d' ' -f1)
 cryptocore --mode gcm --encrypt --key "$KEY" --input data.bin
 ```
 
